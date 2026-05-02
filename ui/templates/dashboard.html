@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hermes</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans, system-ui, sans-serif);
+      background: var(--color-background-tertiary, #f5f5f3);
+      color: var(--color-text-primary, #1a1a1a);
+      min-height: 100vh;
+      padding: 2rem 1.5rem;
+    }
+    header { text-align: center; margin-bottom: 2rem; }
+    header h1 { font-size: 18px; font-weight: 500; letter-spacing: 0.5px; }
+    header p { font-size: 13px; color: var(--color-text-secondary); margin-top: 4px; }
+
+    .flow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 2rem;
+      flex-wrap: wrap;
+    }
+    .node {
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      padding: 1.25rem 1.5rem;
+      background: var(--color-background-primary, #fff);
+      border-radius: var(--border-radius-lg, 12px);
+      border: 2px solid var(--color-border-tertiary);
+      min-width: 120px;
+      transition: border-color 0.5s ease;
+    }
+    .node.connected    { border-color: #3B6D11; }
+    .node.disconnected { border-color: #A32D2D; }
+    .node-icon  { font-size: 28px; line-height: 1; }
+    .node-name  { font-size: 13px; font-weight: 500; }
+    .node-badge {
+      font-size: 11px; font-weight: 500;
+      padding: 2px 8px; border-radius: 999px;
+    }
+    .badge-ok  { background: #EAF3DE; color: #3B6D11; }
+    .badge-err { background: #FCEBEB; color: #A32D2D; }
+    .badge-chk { background: var(--color-background-secondary); color: var(--color-text-secondary); }
+
+    .arrow { font-size: 18px; color: var(--color-text-secondary); flex-shrink: 0; }
+
+    .logs-card {
+      background: var(--color-background-primary, #fff);
+      border: 0.5px solid var(--color-border-tertiary);
+      border-radius: var(--border-radius-lg, 12px);
+      padding: 1rem 1.25rem;
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    .logs-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 0.75rem;
+    }
+    .logs-header span {
+      font-size: 12px; font-weight: 500;
+      color: var(--color-text-secondary);
+      text-transform: uppercase; letter-spacing: 0.8px;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #639922; animation: blink 2s infinite; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+    .log-list {
+      display: flex; flex-direction: column; gap: 3px;
+      max-height: 360px; overflow-y: auto;
+    }
+    .log-list::-webkit-scrollbar { width: 3px; }
+    .log-list::-webkit-scrollbar-thumb { background: var(--color-border-tertiary); border-radius: 2px; }
+
+    .log-entry {
+      display: grid;
+      grid-template-columns: 140px 60px 1fr;
+      gap: 8px; align-items: start;
+      padding: 5px 8px; border-radius: 6px;
+      font-size: 12px; font-family: var(--font-mono, monospace);
+      background: var(--color-background-secondary);
+    }
+    .log-entry.log-error   { border-left: 2px solid #E24B4A; border-radius: 0 6px 6px 0; }
+    .log-entry.log-success { border-left: 2px solid #639922; border-radius: 0 6px 6px 0; }
+    .log-entry.log-warning { border-left: 2px solid #EF9F27; border-radius: 0 6px 6px 0; }
+    .log-ts  { color: var(--color-text-secondary); }
+    .log-src {
+      padding: 1px 6px; border-radius: 4px;
+      font-size: 11px; font-weight: 500; text-align: center;
+    }
+    .src-netbox  { background: #E6F1FB; color: #185FA5; }
+    .src-snipeit { background: #FAEEDA; color: #854F0B; }
+    .src-system  { background: #EEEDFE; color: #534AB7; }
+    .log-msg { color: var(--color-text-primary); }
+    .empty { text-align: center; padding: 2rem; font-size: 13px; color: var(--color-text-secondary); }
+
+    .sync-btn {
+      display: block; margin: 1rem auto 0;
+      padding: 7px 20px; font-size: 13px;
+      font-family: var(--font-sans, system-ui);
+      background: transparent;
+      border: 0.5px solid var(--color-border-secondary);
+      border-radius: var(--border-radius-md, 8px);
+      color: var(--color-text-primary); cursor: pointer;
+    }
+    .sync-btn:hover    { background: var(--color-background-secondary); }
+    .sync-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Hermes</h1>
+  <p>Orquestador NetBox &harr; Snipe-IT</p>
+</header>
+
+<div class="flow">
+  <div class="node" id="node-snipe">
+    <div class="node-icon">🗂️</div>
+    <div class="node-name">Snipe-IT</div>
+    <div class="node-badge badge-chk" id="badge-snipe">verificando...</div>
+  </div>
+
+  <div class="arrow">&#8644;</div>
+
+  <div class="node connected">
+    <div class="node-icon">&#9889;</div>
+    <div class="node-name">Hermes</div>
+    <div class="node-badge badge-ok">activo</div>
+  </div>
+
+  <div class="arrow">&#8644;</div>
+
+  <div class="node" id="node-netbox">
+    <div class="node-icon">&#127760;</div>
+    <div class="node-name">NetBox</div>
+    <div class="node-badge badge-chk" id="badge-netbox">verificando...</div>
+  </div>
+</div>
+
+<div class="logs-card">
+  <div class="logs-header">
+    <span>Actividad reciente</span>
+    <div class="dot"></div>
+  </div>
+  <div class="log-list" id="log-list">
+    <div class="empty">Sin actividad aún.</div>
+  </div>
+  <div style="display:flex;gap:8px;margin-top:1rem;justify-content:center;flex-wrap:wrap">
+    <button class="sync-btn" id="sync-btn" onclick="triggerSync()" style="margin:0">Sincronizar ahora</button>
+    <button class="sync-btn" id="boot-btn" onclick="triggerBootstrap()" style="margin:0;border-color:#3B6D11;color:#3B6D11">⚙️ Inicializar sistemas</button>
+  </div>
+</div>
+<footer>
+  <p>Brayan Umpiri Chejo</p>
+  <p>Jorge Zuñagua Peralta</p>
+</footer>
+<script>
+  async function checkHealth() {
+    for (const svc of ['snipeit', 'netbox']) {
+      const id = svc === 'snipeit' ? 'snipe' : 'netbox';
+      try {
+        const r = await fetch('/api/health/' + svc);
+        const d = await r.json();
+        setStatus(id, d.ok === true);
+      } catch { setStatus(id, false); }
+    }
+  }
+
+  function setStatus(id, ok) {
+    const node  = document.getElementById('node-' + id);
+    const badge = document.getElementById('badge-' + id);
+    node.className  = 'node ' + (ok ? 'connected' : 'disconnected');
+    badge.className = 'node-badge ' + (ok ? 'badge-ok' : 'badge-err');
+    badge.textContent = ok ? 'conectado' : 'sin conexión';
+  }
+
+  async function loadLogs() {
+    try {
+      const logs = await fetch('/api/logs?limit=40').then(r => r.json());
+      const list = document.getElementById('log-list');
+      if (!Array.isArray(logs) || !logs.length) {
+        list.innerHTML = '<div class="empty">Sin actividad aún.</div>';
+        return;
+      }
+      list.innerHTML = logs.map(l => `
+        <div class="log-entry log-${l.level}">
+          <span class="log-ts">${l.ts}</span>
+          <span class="log-src src-${l.source}">${l.source}</span>
+          <span class="log-msg">${l.msg}</span>
+        </div>`).join('');
+    } catch {}
+  }
+
+  async function triggerBootstrap() {
+    const btn = document.getElementById('boot-btn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Inicializando...';
+    try {
+      const r = await fetch('/bootstrap', { method: 'POST' });
+      const d = await r.json();
+      btn.textContent = '✅ Inicializado';
+      setTimeout(loadLogs, 2000);
+    } catch {
+      btn.textContent = '❌ Error';
+    }
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = '⚙️ Inicializar sistemas';
+    }, 5000);
+  }
+
+  async function triggerSync() {
+    const btn = document.getElementById('sync-btn');
+    btn.disabled = true; btn.textContent = 'Sincronizando...';
+    try { await fetch('/sync/full', { method: 'POST' }); } catch {}
+    setTimeout(loadLogs, 1500);
+    setTimeout(() => { btn.disabled = false; btn.textContent = 'Sincronizar ahora'; }, 3000);
+  }
+
+  function refresh() { checkHealth(); loadLogs(); }
+  refresh();
+  setInterval(refresh, 6000);
+</script>
+</body>
+</html>
