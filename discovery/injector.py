@@ -58,6 +58,7 @@ _comp_cat_cache : dict[str, int] = {}
 _acc_cat_cache  : dict[str, int] = {}
 _cons_cat_cache : dict[str, int] = {}
 _lic_man_cache  : dict[str, int] = {}
+_admin_user_id  : int | None     = None   # ID del admin para checkout de accesorios
 
 
 # ══════════════════════════════════════════════════════════════
@@ -133,6 +134,33 @@ def _get_deployable_status_id() -> int:
         _snipe_status_id = rows[0]["id"]
         return _snipe_status_id
     return 2
+
+
+def _get_admin_user_id() -> int | None:
+    """Busca el usuario admin en Snipe-IT y cachea su ID."""
+    global _admin_user_id
+    if _admin_user_id:
+        return _admin_user_id
+
+    # Intentar por username "admin" primero
+    for username in ("admin", "snipeit", "hermes"):
+        data = sn._get("users", {"search": username, "limit": 10})
+        for row in (data or {}).get("rows", []):
+            if row.get("username", "").lower() == username:
+                _admin_user_id = row["id"]
+                logger.info(f"Admin user encontrado: {username} → ID {_admin_user_id}")
+                return _admin_user_id
+
+    # Fallback: primer usuario activo que exista
+    data = sn._get("users", {"limit": 5})
+    rows = (data or {}).get("rows", [])
+    if rows:
+        _admin_user_id = rows[0]["id"]
+        logger.warning(f"Usando primer usuario disponible: ID {_admin_user_id}")
+        return _admin_user_id
+
+    logger.error("No se encontró ningún usuario en Snipe-IT para checkout de accesorios")
+    return None
 
 
 # ══════════════════════════════════════════════════════════════
@@ -510,12 +538,15 @@ def _comp_notes(comp: dict) -> str:
 # ── Accesorios ────────────────────────────────────────────────
 
 def _do_accessories(items: list, asset_id: int):
+    user_id = _get_admin_user_id()
+
     for item in items:
         item_type = item.get("type","")
         category  = "monitor" if item_type == "monitor" else item.get("category", item_type)
         name      = item.get("name","").strip()
-        if not name or _find_in("accessories", name):
+        if not name:
             continue
+
         cat_id = _get_or_create_cat(
             _ACC_CAT.get(category, "Accesorios"), "accessory", _acc_cat_cache
         )
@@ -524,30 +555,88 @@ def _do_accessories(items: list, asset_id: int):
             f"Res: {item['resolution']}"   if item.get("resolution")   else "",
             f"S/N: {item['serial']}"       if item.get("serial")       else "",
             f"Modelo: {item['model']}"     if item.get("model")        else "",
+            f"Asset vinculado: {asset_id}",
         ]))
-        r = sn._post("accessories", {"name": name, "category_id": cat_id, "qty": 1, "notes": notes})
-        if r and r.get("status") == "success":
-            store.add_log("success","snipeit",f"🖱️ Accesorio creado: {name}")
+
+        existing = _find_in("accessories", name)
+        if existing:
+            acc_id = existing["id"]
         else:
-            store.add_log("error","snipeit",f"❌ No se pudo crear accesorio '{name}': {r}")
+            r = sn._post("accessories", {
+                "name": name, "category_id": cat_id, "qty": 1, "notes": notes
+            })
+            if not (r and r.get("status") == "success"):
+                store.add_log("error","snipeit",f"❌ No se pudo crear accesorio '{name}': {r}")
+                continue
+            acc_id = r.get("payload", {}).get("id")
+            if not acc_id:
+                continue
+            store.add_log("success","snipeit",f"🖱️ Accesorio creado: {name}")
+
+        # Checkout al admin — vincula el accesorio al equipo vía usuario
+        if user_id:
+            _checkout_accessory(acc_id, user_id, asset_id, name)
+
+
+def _checkout_accessory(acc_id: int, user_id: int, asset_id: int, name: str):
+    """
+    Hace checkout del accesorio al usuario admin.
+    Snipe-IT no permite checkout de accesorio directo a asset,
+    pero al hacerlo al admin y registrar el asset_id en notes
+    queda trazable en la UI.
+    """
+    # Verificar si ya está en checkout
+    data = sn._get(f"accessories/{acc_id}/checkedout", {"limit": 50})
+    for row in (data or {}).get("rows", []):
+        if (row.get("assigned_to") or {}).get("id") == user_id:
+            logger.debug(f"  Accesorio '{name}' ya está en checkout")
+            return
+
+    r = sn._post(f"accessories/{acc_id}/checkout", {
+        "assigned_to":   user_id,
+        "checkout_to_type": "user",
+        "note": f"Vinculado al asset ID {asset_id} — auto-checkout por Hermes Agent",
+    })
+    if r and r.get("status") == "success":
+        store.add_log("success", "snipeit",
+            f"🔗 Accesorio '{name}' vinculado → asset {asset_id}")
+    else:
+        logger.debug(f"  Checkout accesorio '{name}': {r}")
 
 
 # ── Impresoras ────────────────────────────────────────────────
 
 def _do_printers(printers: list, asset_id: int):
+    user_id = _get_admin_user_id()
+
     for p in printers:
         name = p.get("name","").strip()
-        if not name or _find_in("accessories", name):
+        if not name:
             continue
         cat_id = _get_or_create_cat("Impresoras", "accessory", _acc_cat_cache)
         notes  = " | ".join(filter(None, [
             f"Driver: {p['driver']}" if p.get("driver") else "",
             f"Puerto: {p['port']}"   if p.get("port")   else "",
             f"Estado: {p['status']}" if p.get("status") else "",
+            f"Asset vinculado: {asset_id}",
         ]))
-        r = sn._post("accessories", {"name": name, "category_id": cat_id, "qty": 1, "notes": notes})
-        if r and r.get("status") == "success":
+
+        existing = _find_in("accessories", name)
+        if existing:
+            acc_id = existing["id"]
+        else:
+            r = sn._post("accessories", {
+                "name": name, "category_id": cat_id, "qty": 1, "notes": notes
+            })
+            if not (r and r.get("status") == "success"):
+                continue
+            acc_id = r.get("payload", {}).get("id")
+            if not acc_id:
+                continue
             store.add_log("success","snipeit",f"🖨️ Impresora registrada: {name}")
+
+        if user_id:
+            _checkout_accessory(acc_id, user_id, asset_id, name)
 
 
 # ── Consumibles ───────────────────────────────────────────────
