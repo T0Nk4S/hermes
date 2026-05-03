@@ -87,7 +87,7 @@ def get_logs(limit: int = 40):
 
 
 # ══════════════════════════════════════════════════════════════
-# BOOTSTRAP — Inicializa datos base en ambos sistemas
+# BOOTSTRAP
 # ══════════════════════════════════════════════════════════════
 @app.post("/api/bootstrap")
 def trigger_bootstrap(background_tasks: BackgroundTasks):
@@ -133,14 +133,10 @@ async def webhook_snipeit(request: Request, background_tasks: BackgroundTasks):
 
 
 # ══════════════════════════════════════════════════════════════
-# DISCOVERY — Escaneo de red
+# DISCOVERY
 # ══════════════════════════════════════════════════════════════
 @app.post("/api/discovery/scan")
 async def scan_network(request: Request, background_tasks: BackgroundTasks):
-    """
-    Escanea un rango IP y descubre hosts activos.
-    Body: {"cidr": "192.168.1.0/24", "inject": true}
-    """
     body   = await request.json()
     cidr   = body.get("cidr", os.getenv("SCAN_RANGE", "192.168.1.0/24"))
     inject = body.get("inject", True)
@@ -176,7 +172,7 @@ def scan_status():
 
 
 # ══════════════════════════════════════════════════════════════
-# AGENT — Registro de agentes
+# AGENT  ← ACTUALIZADO para agente v2.0
 # ══════════════════════════════════════════════════════════════
 @app.post("/api/agent/register")
 async def agent_register(
@@ -191,38 +187,29 @@ async def agent_register(
     except Exception:
         raise HTTPException(status_code=400, detail="JSON inválido")
 
-    hostname   = data.get("hostname", data.get("ip", "desconocido"))
-    software   = data.pop("software",   [])
-    os_license = data.pop("os_license", None)
-
-    store.add_log("info", "system", f"📡 Agente registrado: {hostname} ({len(software)} programas detectados)")
-    background_tasks.add_task(_process_agent, data, software, os_license)
+    hostname = data.get("hostname", data.get("ip", "desconocido"))
+    store.add_log("info", "system",
+        f"📡 Agente v2 registrado: {hostname} | "
+        f"comps={len(data.get('components', []))} "
+        f"periféricos={len(data.get('peripherals', []))} "
+        f"monitores={len(data.get('monitors', []))} "
+        f"licencias={len(data.get('licenses', []))} "
+        f"consumibles={len(data.get('consumables', []))}"
+    )
+    background_tasks.add_task(_process_agent, data)
     return {"status": "accepted", "hostname": hostname}
 
 
-def _process_agent(specs: dict, software: list, os_license: dict | None):
-    """Inyecta el host y luego procesa sus licencias."""
-    from license_injector import inject_licenses
-
-    # 1. Crear/actualizar el activo
-    result = injector.inject_host(specs)
-
-    # 2. Si se creó/encontró el activo en Snipe-IT, procesar licencias
-    snipe_result = result.get("snipeit")
-    if snipe_result and snipe_result.get("id"):
-        asset_id = snipe_result["id"]
-        all_sw   = software or []
-        if os_license:
-            inject_licenses(asset_id, all_sw, os_license)
-        elif all_sw:
-            inject_licenses(asset_id, all_sw)
-    else:
-        store.add_log("warning", "system",
-            f"No se pudo obtener asset_id para {specs.get('hostname','?')}, omitiendo licencias")
+def _process_agent(specs: dict):
+    """
+    inject_host() maneja todo el pipeline internamente:
+    asset base + componentes + accesorios + consumibles + licencias.
+    """
+    injector.inject_host(specs)
 
 
 # ══════════════════════════════════════════════════════════════
-# FEDERATION — Comunicación entre instancias de Hermes
+# FEDERATION
 # ══════════════════════════════════════════════════════════════
 @app.get("/api/federation/peers")
 def list_peers():
